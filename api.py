@@ -1,6 +1,9 @@
 """HTTP interface for the BBC news RAG system.
 
     uvicorn api:app --reload
+
+Then open http://localhost:8000 for the web page, or call the API directly:
+
     curl -s localhost:8000/ask -H 'content-type: application/json' \
          -d '{"question": "why did oil prices rise?"}'
 """
@@ -8,11 +11,15 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from rag import RagPipeline, settings
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 app = FastAPI(
     title="BBC News RAG",
@@ -44,6 +51,16 @@ class AskResponse(BaseModel):
     answer: str
     sources: list[SourceOut]
     bytes_billed: int
+
+
+@app.get("/", include_in_schema=False)
+def index() -> FileResponse:
+    """Serve the single-page UI.
+
+    The page is one self-contained file with no external assets, so it is
+    returned directly rather than through a StaticFiles mount.
+    """
+    return FileResponse(STATIC_DIR / "index.html")
 
 
 @app.get("/health")

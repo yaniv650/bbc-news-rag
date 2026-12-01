@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BBC News RAG</title>
+<style>
+/* Tokens from the data-viz reference palette. Light values here; dark values are
+   declared under both the OS media query and the [data-theme] scope so the
+   in-page toggle wins either way. */
+:root {
+  color-scheme: light;
+  --page:           #f9f9f7;
+  --surface-1:      #fcfcfb;
+  --text-primary:   #0b0b0b;
+  --text-secondary: #52514e;
+  --text-muted:     #898781;
+  --gridline:       #e1e0d9;
+  --border:         rgba(11,11,11,0.10);
+  /* Sequential blue: meter fill is step 450, track is step 100. */
+  --meter-fill:     #2a78d6;
+  --meter-track:    #cde2fb;
+  --accent-wash:    rgba(42,120,214,0.10);
+  --critical:       #d03b3b;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --page:           #0d0d0d;
+    --surface-1:      #1a1a19;
+    --text-primary:   #ffffff;
+    --text-secondary: #c3c2b7;
+    --text-muted:     #898781;
+    --gridline:       #2c2c2a;
+    --border:         rgba(255,255,255,0.10);
+    --meter-fill:     #3987e5;
+    --meter-track:    #184f95;
+    --accent-wash:    rgba(57,135,229,0.14);
+    --critical:       #d03b3b;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page:           #0d0d0d;
+  --surface-1:      #1a1a19;
+  --text-primary:   #ffffff;
+  --text-secondary: #c3c2b7;
+  --text-muted:     #898781;
+  --gridline:       #2c2c2a;
+  --border:         rgba(255,255,255,0.10);
+  --meter-fill:     #3987e5;
+  --meter-track:    #184f95;
+  --accent-wash:    rgba(57,135,229,0.14);
+  --critical:       #d03b3b;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text-primary);
+  font: 15px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.wrap { max-width: 860px; margin: 0 auto; padding: 32px 20px 72px; }
+
+header { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 28px; }
+header h1 { font-size: 21px; font-weight: 600; margin: 0 0 4px; letter-spacing: -0.01em; }
+header p { margin: 0; color: var(--text-secondary); font-size: 13.5px; }
+.spacer { flex: 1; }
+
+button, input, textarea { font: inherit; color: inherit; }
+.ghost {
+  background: transparent; border: 1px solid var(--border); color: var(--text-secondary);
+  border-radius: 8px; padding: 6px 11px; font-size: 13px; cursor: pointer;
+}
+.ghost:hover { background: var(--accent-wash); color: var(--text-primary); }
+.ghost[aria-pressed="true"] { background: var(--accent-wash); color: var(--text-primary); }
+
+/* --- ask form --- */
+form { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+textarea {
+  width: 100%; min-height: 76px; resize: vertical; padding: 10px 12px;
+  background: transparent; border: 1px solid var(--border); border-radius: 8px;
+}
+textarea:focus-visible, input:focus-visible, button:focus-visible {
+  outline: 2px solid var(--meter-fill); outline-offset: 2px;
+}
+/* One control row, above every result it scopes. */
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 12px; }
+.controls label { font-size: 12.5px; color: var(--text-secondary); display: flex; align-items: center; gap: 6px; }
+.controls input[type=number] {
+  width: 68px; padding: 5px 7px; background: transparent;
+  border: 1px solid var(--border); border-radius: 7px;
+  font-variant-numeric: tabular-nums;
+}
+.submit {
+  margin-left: auto; background: var(--meter-fill); color: #fff; border: 0;
+  border-radius: 8px; padding: 8px 18px; font-weight: 600; cursor: pointer;
+}
+.submit:disabled { opacity: 0.55; cursor: progress; }
+.hint { margin: 10px 2px 0; font-size: 12px; color: var(--text-muted); }
+
+/* --- results --- */
+#results { margin-top: 26px; }
+/* Hold the previous render at reduced opacity while refetching: no skeleton
+   flash, no layout jump. */
+#results.busy { opacity: 0.45; transition: opacity 120ms ease; }
+.card {
+  background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 12px; padding: 18px 20px; margin-bottom: 18px;
+}
+.card h2 {
+  font-size: 11.5px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase;
+  color: var(--text-muted); margin: 0 0 12px;
+}
+#answer p { margin: 0 0 10px; }
+#answer ul { margin: 0; padding-left: 20px; }
+#answer li { margin-bottom: 7px; }
+#answer > :last-child { margin-bottom: 0; }
+
+/* Citation chips. The number is the 1-based retrieval rank. */
+/* Margin only on the left, so a chip sits tight against the punctuation that
+   follows it while consecutive chips still separate. */
+.cite {
+  display: inline-block; min-width: 17px; margin-left: 3px; padding: 0 5px;
+  background: var(--accent-wash); color: var(--text-secondary);
+  border-radius: 5px; font-size: 11.5px; font-weight: 600;
+  text-align: center; text-decoration: none; vertical-align: 1px;
+}
+.cite:hover { color: var(--text-primary); }
+
+/* --- KPI row of stat tiles --- */
+.kpi { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
+.tile {
+  flex: 1 1 150px; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 12px; padding: 13px 16px;
+}
+.tile .label { font-size: 12px; color: var(--text-secondary); }
+/* Proportional figures on standalone values; tabular-nums only in the table. */
+.tile .value { font-size: 25px; font-weight: 600; letter-spacing: -0.015em; margin-top: 3px; }
+.tile .sub { font-size: 11.5px; color: var(--text-muted); }
+
+/* --- sources: one meter per article, its distance against the cutoff --- */
+.src-head {
+  display: flex; align-items: baseline; gap: 10px;
+  padding-bottom: 9px; margin-bottom: 4px; border-bottom: 1px solid var(--gridline);
+}
+.src-head h2 { margin: 0; }
+.src-head .scale { margin-left: auto; font-size: 11.5px; color: var(--text-muted); }
+.src-head .ghost { margin-left: 12px; }
+.src { padding: 13px 0; border-bottom: 1px solid var(--gridline); scroll-margin-top: 14px; }
+.src:last-child { border-bottom: 0; padding-bottom: 2px; }
+.src.flash { background: var(--accent-wash); border-radius: 8px; padding-left: 10px; padding-right: 10px; }
+.src-top { display: flex; align-items: baseline; gap: 10px; }
+.rank {
+  flex: none; width: 19px; height: 19px; border-radius: 5px;
+  background: var(--accent-wash); color: var(--text-secondary);
+  font-size: 11.5px; font-weight: 600; text-align: center; line-height: 19px;
+}
+.title { font-weight: 600; font-size: 14.5px; }
+.snippet { color: var(--text-secondary); font-size: 13px; margin: 5px 0 9px 29px; }
+
+.meter-row { display: flex; align-items: center; gap: 11px; margin-left: 29px; }
+/* Meter: fill over a lighter step of the same ramp, 4px rounded data-end. */
+.track { flex: 1; height: 7px; border-radius: 4px; background: var(--meter-track); overflow: hidden; }
+.fill { height: 100%; background: var(--meter-fill); border-radius: 0 4px 4px 0; }
+/* The value rides the meter tip. The track sits below 3:1 against the surface
+   by design, so this label and the table view are the required relief. */
+.dist { font-size: 12.5px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+
+/* --- table view: the WCAG-clean twin of the meters --- */
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 8px 10px 8px 0; border-bottom: 1px solid var(--gridline); }
+th { font-size: 11.5px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; padding-right: 0; }
+
+.error {
+  background: var(--surface-1); border: 1px solid var(--border);
+  border-left: 3px solid var(--critical); border-radius: 10px;
+  padding: 13px 16px; margin-bottom: 18px;
+}
+.error strong { color: var(--critical); }
+[hidden] { display: none !important; }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media (forced-colors: active) {
+  .track { border: 1px solid CanvasText; }
+  .fill { background: Highlight; forced-color-adjust: none; }
+  .cite, .rank { border: 1px solid CanvasText; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div>
+    <h1>BBC News RAG</h1>
+    <p>Answers grounded in a BBC news archive, retrieved by vector search over BigQuery.</p>
+  </div>
+  <div class="spacer"></div>
+  <button class="ghost" id="theme" type="button" title="Switch light / dark">Theme</button>
+</header>
+
+<form id="ask">
+  <textarea id="q" placeholder="Why did oil prices rise above $50?" autofocus
+            aria-label="Your question"></textarea>
+  <div class="controls">
+    <label>Articles
+      <input type="number" id="topk" min="1" max="50" step="1" placeholder="8">
+    </label>
+    <label>Max distance
+      <input type="number" id="maxd" min="0.05" max="2" step="0.01" placeholder="0.40">
+    </label>
+    <button class="submit" id="go" type="submit">Ask</button>
+  </div>
+  <p class="hint">Cosine distance: 0 is identical, lower is closer. Articles past the cutoff are
+     discarded, and if none survive the model is never called.</p>
+</form>
+
+<div id="results" hidden>
+  <div id="error" class="error" hidden></div>
+
+  <div class="kpi" id="kpi" hidden></div>
+
+  <div class="card" id="answer-card" hidden>
+    <h2>Answer</h2>
+    <div id="answer"></div>
+  </div>
+
+  <div class="card" id="sources-card" hidden>
+    <div class="src-head">
+      <h2>Retrieved articles</h2>
+      <span class="scale" id="scale"></span>
+      <button class="ghost" id="toggle-table" type="button" aria-pressed="false">Table</button>
+    </div>
+    <div id="sources"></div>
+    <div id="sources-table" hidden></div>
+  </div>
+</div>
+
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const form = $('#ask'), results = $('#results');
+const DEFAULT_CUTOFF = 0.40;
+
+/* Theme toggle: an explicit stamp has to beat the OS setting in both directions. */
+const saved = localStorage.getItem('theme');
+if (saved) document.documentElement.dataset.theme = saved;
+$('#theme').addEventListener('click', () => {
+  const osDark = matchMedia('(prefers-color-scheme: dark)').matches;
+  const current = document.documentElement.dataset.theme || (osDark ? 'dark' : 'light');
+  const next = current === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem('theme', next);
+});
+
+const esc = (s) => String(s).replace(/[&<>"']/g,
+  (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function fmtBytes(n) {
+  if (!n) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let v = n, i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return (i === 0 || v >= 100 ? Math.round(v) : v.toFixed(1)) + ' ' + units[i];
+}
+
+/* Turn [1] and [1, 2] into chips that jump to the article cited. The number is
+   the retrieval rank, so it already lines up with the source list. */
+function citations(html) {
+  return html.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, (_, group) =>
+    group.split(',').map((n) => n.trim()).filter(Boolean)
+      .map((n) => '<a class="cite" href="#src-' + n + '">' + n + '</a>').join(''));
+}
+
+/* The prompt asks for a short paragraph or bullets, so those are the only two
+   shapes worth rendering. */
+function renderAnswer(text) {
+  let out = '', inList = false;
+  for (const raw of String(text).split('\n')) {
+    const line = raw.trim();
+    if (!line) { if (inList) { out += '</ul>'; inList = false; } continue; }
+    const bullet = line.match(/^[*•-]\s+(.*)$/);
+    if (bullet) {
+      if (!inList) { out += '<ul>'; inList = true; }
+      out += '<li>' + citations(esc(bullet[1])) + '</li>';
+    } else {
+      if (inList) { out += '</ul>'; inList = false; }
+      out += '<p>' + citations(esc(line)) + '</p>';
+    }
+  }
+  return out + (inList ? '</ul>' : '');
+}
+
+function renderSources(sources, cutoff) {
+  $('#scale').textContent = 'distance vs ' + cutoff.toFixed(2) + ' cutoff';
+
+  $('#sources').innerHTML = sources.map((s) => {
+    const pct = Math.max(2, Math.min(100, (s.distance / cutoff) * 100));
+    return '<div class="src" id="src-' + s.rank + '">' +
+      '<div class="src-top"><span class="rank">' + s.rank + '</span>' +
+      '<span class="title">' + esc(s.title) + '</span></div>' +
+      '<p class="snippet">' + esc(s.snippet) + '</p>' +
+      '<div class="meter-row">' +
+        '<div class="track"><div class="fill" style="width:' + pct.toFixed(1) + '%"></div></div>' +
+        '<span class="dist">' + s.distance.toFixed(4) + '</span>' +
+      '</div></div>';
+  }).join('');
+
+  $('#sources-table').innerHTML =
+    '<table><thead><tr><th class="num">#</th><th>Article</th>' +
+    '<th class="num">Distance</th><th class="num">% of cutoff</th></tr></thead><tbody>' +
+    sources.map((s) =>
+      '<tr><td class="num">' + s.rank + '</td><td>' + esc(s.title) + '</td>' +
+      '<td class="num">' + s.distance.toFixed(4) + '</td>' +
+      '<td class="num">' + ((s.distance / cutoff) * 100).toFixed(0) + '%</td></tr>').join('') +
+    '</tbody></table>';
+}
+
+function renderStats(data, cutoff) {
+  const closest = data.sources.length ? data.sources[0].distance.toFixed(4) : '--';
+  /* BigQuery bills 0 bytes when it serves an identical query from cache, so a
+     bare "0 B" would read as a bug rather than as a cache hit. */
+  const cached = data.bytes_billed === 0;
+  const tiles = [
+    ['Articles retrieved', data.sources.length, 'within ' + cutoff.toFixed(2) + ' cutoff'],
+    ['Closest match', closest, 'cosine distance'],
+    ['Data scanned', cached ? 'Cached' : fmtBytes(data.bytes_billed),
+     cached ? 'no bytes billed' : 'billed by BigQuery'],
+  ];
+  $('#kpi').innerHTML = tiles.map(([label, value, sub]) =>
+    '<div class="tile"><div class="label">' + label + '</div>' +
+    '<div class="value">' + value + '</div>' +
+    '<div class="sub">' + sub + '</div></div>').join('');
+}
+
+$('#toggle-table').addEventListener('click', (e) => {
+  const showTable = e.currentTarget.getAttribute('aria-pressed') !== 'true';
+  e.currentTarget.setAttribute('aria-pressed', String(showTable));
+  $('#sources').hidden = showTable;
+  $('#sources-table').hidden = !showTable;
+});
+
+/* Tint the article a citation points at, so the jump is visible. */
+document.addEventListener('click', (e) => {
+  const cite = e.target.closest('.cite');
+  if (!cite) return;
+  if ($('#toggle-table').getAttribute('aria-pressed') === 'true') $('#toggle-table').click();
+  const target = document.querySelector(cite.getAttribute('href'));
+  if (!target) return;
+  document.querySelectorAll('.src.flash').forEach((el) => el.classList.remove('flash'));
+  target.classList.add('flash');
+  setTimeout(() => target.classList.remove('flash'), 1600);
+});
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const question = $('#q').value.trim();
+  if (!question) return;
+
+  const topk = $('#topk').value, maxd = $('#maxd').value;
+  const cutoff = maxd ? parseFloat(maxd) : DEFAULT_CUTOFF;
+
+  $('#go').disabled = true;
+  results.hidden = false;
+  results.classList.add('busy');
+  $('#error').hidden = true;
+
+  try {
+    const res = await fetch('/ask', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        question,
+        top_k: topk ? parseInt(topk, 10) : null,
+        max_distance: maxd ? cutoff : null,
+      }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.detail || (res.status + ' ' + res.statusText));
+    }
+    const data = await res.json();
+
+    $('#answer').innerHTML = renderAnswer(data.answer);
+    $('#answer-card').hidden = false;
+
+    if (data.sources.length) {
+      renderStats(data, cutoff);
+      renderSources(data.sources, cutoff);
+      $('#kpi').hidden = false;
+      $('#sources-card').hidden = false;
+    } else {
+      /* Nothing cleared the cutoff, so the model was never called: there are no
+         articles and no generation stats to show, only the explanation. */
+      $('#kpi').hidden = true;
+      $('#sources-card').hidden = true;
+    }
+  } catch (err) {
+    $('#error').innerHTML = '<strong>Request failed.</strong> ' + esc(err.message);
+    $('#error').hidden = false;
+    $('#answer-card').hidden = true;
+    $('#kpi').hidden = true;
+    $('#sources-card').hidden = true;
+  } finally {
+    $('#go').disabled = false;
+    results.classList.remove('busy');
+  }
+});
+
+/* Ctrl/Cmd+Enter submits from the textarea. */
+$('#q').addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') form.requestSubmit();
+});
+</script>
+</body>
+</html>
