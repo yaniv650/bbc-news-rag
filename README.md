@@ -31,7 +31,7 @@ cp .env.example .env
 python scripts/setup_bigquery.py
 
 python ask.py "Why did oil prices rise above \$50?" --show-sources
-uvicorn api:app --reload     # then POST /ask
+uvicorn api:app --reload     # web page on http://localhost:8000, API on /ask
 ```
 
 Auth uses Application Default Credentials. `gcloud auth application-default
@@ -126,6 +126,24 @@ this is grounded summarisation, not creative writing.
 raising, so `rag/pipeline.py` checks `status` explicitly; an unchecked
 `.result` would silently be `None`.
 
+### 7. The web page
+
+`static/index.html` is one self-contained file -- no build step, no npm, no CDN
+-- served straight from `GET /`. It posts to the same `/ask` the CLI uses, so
+there is no second code path to keep in sync.
+
+The page is built around the scoring, because that is what makes the answer
+trustworthy. Every retrieved article shows a **meter**: its cosine distance
+drawn against the active cutoff, so "how close was this, really?" is answered
+at a glance rather than buried in a number. The `[1]`, `[2]` citations the
+model emits are parsed into chips that jump to the article cited -- the number
+is already the retrieval rank, so no mapping is needed.
+
+Answer text is HTML-escaped before citations are linkified, so no model output
+can inject markup. The distance values are printed beside every meter and a
+table view is one click away, since the meter track deliberately sits below 3:1
+contrast against the surface and must not be the only way to read a value.
+
 ## Layout
 
 ```
@@ -136,7 +154,8 @@ rag/config.py                env-driven settings, SQL loading
 rag/prompts.py               system rules + context assembly
 rag/pipeline.py              retrieve -> prompt -> generate
 ask.py                       CLI
-api.py                       FastAPI (/ask, /health)
+api.py                       FastAPI (/, /ask, /health)
+static/index.html            web page: question box, answer, scored sources
 scripts/setup_bigquery.py    one-time (re-runnable) setup
 ```
 
